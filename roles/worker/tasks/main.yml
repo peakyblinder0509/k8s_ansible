@@ -1,0 +1,22 @@
+---
+- name: Check if node has already joined the cluster
+  stat:
+    path: /etc/kubernetes/kubelet.conf
+  register: kubelet_conf_check
+
+- name: Fail early if join command is not available from master
+  assert:
+    that:
+      - hostvars[groups['master'][0]]['kubeadm_join_command'] is defined
+    fail_msg: "kubeadm_join_command fact missing. Ensure the master role ran first (site.yml order matters)."
+  when: not kubelet_conf_check.stat.exists
+
+- name: Run kubeadm join using command generated on the master
+  command: "{{ hostvars[groups['master'][0]]['kubeadm_join_command'] }}"
+  when: not kubelet_conf_check.stat.exists
+  register: join_result
+
+- name: Show join result
+  debug:
+    var: join_result.stdout_lines
+  when: not kubelet_conf_check.stat.exists and join_result is defined

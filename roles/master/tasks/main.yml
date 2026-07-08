@@ -1,0 +1,90 @@
+---
+- name: Check if cluster is already initialized
+  stat:
+    path: /etc/kubernetes/admin.conf
+  register: kubeadm_init_check
+
+- name: Run kubeadm init on master
+  command: >
+    kubeadm init
+    --pod-network-cidr={{ pod_network_cidr }}
+    --apiserver-advertise-address={{ ansible_default_ipv4.address }}
+    --node-name={{ inventory_hostname }}
+  register: kubeadm_init_output
+  when: not kubeadm_init_check.stat.exists
+
+- name: Save kubeadm init output for reference
+  copy:
+    content: "{{ kubeadm_init_output.stdout }}"
+    dest: /root/kubeadm-init.log
+    mode: "0600"
+  when: not kubeadm_init_check.stat.exists
+
+- name: Create .kube directory for ansible_user
+  file:
+    path: "/home/{{ ansible_user }}/.kube"
+    state: directory
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: "0755"
+
+- name: Copy admin.conf to user's kube config
+  copy:
+    src: /etc/kubernetes/admin.conf
+    dest: "/home/{{ ansible_user }}/.kube/config"
+    remote_src: true
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: "0600"
+
+- name: Also set up kubeconfig for root (used by ansible become)
+  file:
+    path: /root/.kube
+    state: directory
+    mode: "0755"
+
+- name: Copy admin.conf for root
+  copy:
+    src: /etc/kubernetes/admin.conf
+    dest: /root/.kube/config
+    remote_src: true
+    mode: "0600"
+
+- name: Download Calico CNI manifest
+  get_url:
+    url: "{{ calico_manifest_url }}"
+    dest: /root/calico.yaml
+    mode: "0644"
+
+- name: Apply Calico CNI manifest
+  command: kubectl apply -f /root/calico.yaml
+  environment:
+    KUBECONFIG: /root/.kube/config
+  register: calico_apply
+  changed_when: "'created' in calico_apply.stdout or 'configured' in calico_apply.stdout"
+
+- name: Wait for all system pods to be Running
+  command: kubectl wait --for=condition=Ready pods --all -n kube-system --timeout=300s
+  environment:
+    KUBECONFIG: /root/.kube/config
+  register: wait_result
+  until: wait_result.rc == 0
+  retries: 10
+  delay: 15
+  ignore_errors: true
+
+- name: Generate fresh kubeadm join command
+  command: kubeadm token create --print-join-command
+  register: join_command_raw
+
+- name: Set join command as a fact for use by worker role
+  set_fact:
+    kubeadm_join_command: "{{ join_command_raw.stdout }}"
+
+- name: Save join command to local control node (for auditing/backup use)
+  local_action:
+    module: copy
+    content: "{{ kubeadm_join_command }}"
+    dest: "{{ playbook_dir }}/kubeadm_join_command.sh"
+    mode: "0600"
+  become: false

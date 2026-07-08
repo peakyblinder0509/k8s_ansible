@@ -1,0 +1,54 @@
+---
+- name: Wait for all worker nodes to register with the cluster
+  command: kubectl get nodes -o jsonpath='{.items[*].status.conditions[?(@.type=="Ready")].status}'
+  environment:
+    KUBECONFIG: /root/.kube/config
+  register: node_status
+  until: "'False' not in node_status.stdout"
+  retries: 15
+  delay: 20
+
+- name: Download NGINX Ingress Controller manifest
+  get_url:
+    url: "{{ nginx_ingress_manifest_url }}"
+    dest: /root/nginx-ingress.yaml
+    mode: "0644"
+
+- name: Apply NGINX Ingress Controller manifest
+  command: kubectl apply -f /root/nginx-ingress.yaml
+  environment:
+    KUBECONFIG: /root/.kube/config
+  register: ingress_apply
+  changed_when: "'created' in ingress_apply.stdout or 'configured' in ingress_apply.stdout"
+
+- name: Wait for ingress-nginx-controller pod to be Ready
+  command: >
+    kubectl wait --namespace ingress-nginx
+    --for=condition=Ready pod
+    --selector=app.kubernetes.io/component=controller
+    --timeout=300s
+  environment:
+    KUBECONFIG: /root/.kube/config
+  register: ingress_wait
+  until: ingress_wait.rc == 0
+  retries: 10
+  delay: 20
+
+- name: Patch ingress-nginx-controller service to NodePort (bare-metal/EC2 friendly)
+  command: >
+    kubectl patch svc ingress-nginx-controller
+    -n ingress-nginx
+    -p '{"spec": {"type": "NodePort"}}'
+  environment:
+    KUBECONFIG: /root/.kube/config
+  changed_when: true
+
+- name: Get ingress controller service details
+  command: kubectl get svc ingress-nginx-controller -n ingress-nginx -o wide
+  environment:
+    KUBECONFIG: /root/.kube/config
+  register: ingress_svc_info
+
+- name: Display ingress controller service (note the NodePorts)
+  debug:
+    var: ingress_svc_info.stdout_lines

@@ -1,0 +1,20 @@
+---
+# Kubernetes version (must match kubeadm/kubelet/kubectl minor version)
+kubernetes_version: "1.30"
+kubernetes_apt_version: "1.30.5-1.1"
+
+# containerd
+containerd_version: "1.7.20"
+
+# Pod network CIDR (Calico default)
+pod_network_cidr: "192.168.0.0/16"
+
+# CNI manifest
+calico_manifest_url: "https://raw.githubusercontent.com/projectcalico/calico/v3.28.1/manifests/calico.yaml"
+
+# NGINX Ingress
+nginx_ingress_manifest_url: "https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.11.2/deploy/static/provider/baremetal/deploy.yaml"
+
+# Harbor registry (Ikram's private registry) - optional insecure registry config
+harbor_registry_host: "harbor.locate360.internal:443"
+configure_harbor_registry: true
